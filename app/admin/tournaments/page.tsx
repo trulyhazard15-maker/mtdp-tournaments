@@ -27,6 +27,20 @@ type Payout = {
   payout_per_team: number;
 };
 
+type TournamentEditForm = {
+  name: string;
+  format: string;
+  description: string;
+  map_code: string;
+  tournament_date: string;
+  start_time: string;
+  prize_pool: string;
+  rules: string;
+  status: string;
+  registration_open: boolean;
+  pr_tier: PRTier;
+};
+
 const prTierLabels: Record<PRTier, string> = {
   regular: "Regular Cup",
   qualifier: "Major Qualifier",
@@ -43,6 +57,11 @@ export default function TournamentManagementPage() {
   const [payouts, setPayouts] = useState<Payout[]>([]);
   const [message, setMessage] = useState("");
   const [saving, setSaving] = useState(false);
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [editForm, setEditForm] = useState<TournamentEditForm | null>(null);
+  const [editPayoutAmounts, setEditPayoutAmounts] = useState<string[]>([
+    "0", "0", "0", "0", "0",
+  ]);
 
   const [name, setName] = useState("");
   const [format, setFormat] = useState("Solo");
@@ -216,6 +235,163 @@ export default function TournamentManagementPage() {
 
     setMessage("Tournament updated.");
     await loadTournaments();
+  }
+
+  function beginEditing(tournament: Tournament) {
+    const currentPayouts = payouts
+      .filter((payout) => payout.tournament_id === tournament.id)
+      .sort((a, b) => a.placement - b.placement);
+
+    setEditingId(tournament.id);
+    setEditForm({
+      name: tournament.name || "",
+      format: tournament.format || "Solo",
+      description: tournament.description || "",
+      map_code: tournament.map_code || "",
+      tournament_date: tournament.tournament_date || "",
+      start_time: tournament.start_time || "",
+      prize_pool: String(tournament.prize_pool ?? 0),
+      rules: (tournament.rules || []).join("\n"),
+      status: tournament.status || "upcoming",
+      registration_open: Boolean(tournament.registration_open),
+      pr_tier: tournament.pr_tier || "regular",
+    });
+
+    const amounts = ["0", "0", "0", "0", "0"];
+    currentPayouts.forEach((payout) => {
+      if (payout.placement >= 1 && payout.placement <= 5) {
+        amounts[payout.placement - 1] = String(payout.payout_per_team);
+      }
+    });
+    setEditPayoutAmounts(amounts);
+    setMessage("");
+  }
+
+  function cancelEditing() {
+    setEditingId(null);
+    setEditForm(null);
+    setEditPayoutAmounts(["0", "0", "0", "0", "0"]);
+  }
+
+  async function saveTournamentEdit(e: React.FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    if (!editingId || !editForm || saving) return;
+
+    const editAllocatedPayout = editPayoutAmounts.reduce(
+      (total, amount) => total + (Number(amount) || 0),
+      0
+    );
+    const editPrizePool = Number(editForm.prize_pool);
+
+    if (!editForm.name.trim()) {
+      setMessage("Tournament name is required.");
+      return;
+    }
+
+    if (!Number.isFinite(editPrizePool) || editPrizePool < 0) {
+      setMessage("Enter a valid prize pool amount.");
+      return;
+    }
+
+    if (editAllocatedPayout > editPrizePool) {
+      setMessage("Your payouts cannot be greater than the prize pool.");
+      return;
+    }
+
+    setSaving(true);
+    setMessage("");
+
+    const { error: tournamentError } = await supabase
+      .from("tournaments")
+      .update({
+        name: editForm.name.trim(),
+        format: editForm.format,
+        description: editForm.description.trim() || null,
+        map_code: editForm.map_code.trim() || null,
+        tournament_date: editForm.tournament_date || null,
+        start_time: editForm.start_time || null,
+        prize_pool: editPrizePool,
+        rules: editForm.rules
+          .split("\n")
+          .map((rule) => rule.trim())
+          .filter(Boolean),
+        status: editForm.status,
+        registration_open: editForm.registration_open,
+        pr_tier: editForm.pr_tier,
+      })
+      .eq("id", editingId);
+
+    if (tournamentError) {
+      setMessage(tournamentError.message);
+      setSaving(false);
+      return;
+    }
+
+    const existingPayouts = payouts.filter(
+      (payout) => payout.tournament_id === editingId
+    );
+    const desiredPayouts = editPayoutAmounts
+      .map((amount, index) => ({
+        placement: index + 1,
+        payout_per_team: Number(amount) || 0,
+      }))
+      .filter((payout) => payout.payout_per_team > 0);
+
+    for (const desired of desiredPayouts) {
+      const existing = existingPayouts.find(
+        (payout) => payout.placement === desired.placement
+      );
+
+      const result = existing
+        ? await supabase
+            .from("tournament_payouts")
+            .update({ payout_per_team: desired.payout_per_team })
+            .eq("id", existing.id)
+        : await supabase.from("tournament_payouts").insert({
+            tournament_id: editingId,
+            placement: desired.placement,
+            payout_per_team: desired.payout_per_team,
+          });
+
+      if (result.error) {
+        setMessage(
+          "Tournament details were saved, but a payout could not be updated: " +
+            result.error.message
+        );
+        await loadTournaments();
+        setSaving(false);
+        return;
+      }
+    }
+
+    const desiredPlacements = new Set(
+      desiredPayouts.map((payout) => payout.placement)
+    );
+    const payoutsToRemove = existingPayouts.filter(
+      (payout) => !desiredPlacements.has(payout.placement)
+    );
+
+    for (const payout of payoutsToRemove) {
+      const { error } = await supabase
+        .from("tournament_payouts")
+        .delete()
+        .eq("id", payout.id);
+
+      if (error) {
+        setMessage(
+          "Tournament details were saved, but an old payout could not be removed: " +
+            error.message
+        );
+        await loadTournaments();
+        setSaving(false);
+        return;
+      }
+    }
+
+    setMessage("Tournament updated successfully.");
+    cancelEditing();
+    await loadTournaments();
+    setSaving(false);
   }
 
   async function deleteTournament(id: string) {
@@ -538,6 +714,206 @@ export default function TournamentManagementPage() {
                     )}
                   </div>
 
+                  {editingId === tournament.id && editForm && (
+                    <form onSubmit={saveTournamentEdit} style={styles.editForm}>
+                      <h4 style={styles.editTitle}>Edit Tournament</h4>
+
+                      <label style={styles.label}>
+                        Tournament Name
+                        <input
+                          style={styles.input}
+                          value={editForm.name}
+                          onChange={(e) =>
+                            setEditForm({ ...editForm, name: e.target.value })
+                          }
+                          required
+                        />
+                      </label>
+
+                      <div style={styles.twoColumns}>
+                        <label style={styles.label}>
+                          Format
+                          <select
+                            style={styles.input}
+                            value={editForm.format}
+                            onChange={(e) =>
+                              setEditForm({ ...editForm, format: e.target.value })
+                            }
+                          >
+                            <option value="Solo">Solo</option>
+                            <option value="Duo">Duo</option>
+                            <option value="Trio">Trio</option>
+                            <option value="Squad">Squad</option>
+                          </select>
+                        </label>
+
+                        <label style={styles.label}>
+                          PR Tier
+                          <select
+                            style={styles.input}
+                            value={editForm.pr_tier}
+                            onChange={(e) =>
+                              setEditForm({
+                                ...editForm,
+                                pr_tier: e.target.value as PRTier,
+                              })
+                            }
+                          >
+                            <option value="regular">Regular Cup - 1x PR</option>
+                            <option value="qualifier">Major Qualifier - 1.5x PR</option>
+                            <option value="heat">Major Heat - 2x PR</option>
+                            <option value="grand_finals">Major Grand Finals - 3x PR</option>
+                          </select>
+                        </label>
+                      </div>
+
+                      <label style={styles.label}>
+                        Description
+                        <textarea
+                          style={styles.textarea}
+                          value={editForm.description}
+                          onChange={(e) =>
+                            setEditForm({ ...editForm, description: e.target.value })
+                          }
+                        />
+                      </label>
+
+                      <div style={styles.twoColumns}>
+                        <label style={styles.label}>
+                          Tournament Date
+                          <input
+                            type="date"
+                            style={styles.input}
+                            value={editForm.tournament_date}
+                            onChange={(e) =>
+                              setEditForm({ ...editForm, tournament_date: e.target.value })
+                            }
+                          />
+                        </label>
+                        <label style={styles.label}>
+                          Start Time
+                          <input
+                            type="time"
+                            style={styles.input}
+                            value={editForm.start_time}
+                            onChange={(e) =>
+                              setEditForm({ ...editForm, start_time: e.target.value })
+                            }
+                          />
+                        </label>
+                      </div>
+
+                      <div style={styles.twoColumns}>
+                        <label style={styles.label}>
+                          Prize Pool ($)
+                          <input
+                            type="number"
+                            min="0"
+                            step="0.01"
+                            style={styles.input}
+                            value={editForm.prize_pool}
+                            onChange={(e) =>
+                              setEditForm({ ...editForm, prize_pool: e.target.value })
+                            }
+                            required
+                          />
+                        </label>
+                        <label style={styles.label}>
+                          Map Code
+                          <input
+                            style={styles.input}
+                            value={editForm.map_code}
+                            onChange={(e) =>
+                              setEditForm({ ...editForm, map_code: e.target.value })
+                            }
+                          />
+                        </label>
+                      </div>
+
+                      <div style={styles.twoColumns}>
+                        <label style={styles.label}>
+                          Tournament Status
+                          <select
+                            style={styles.input}
+                            value={editForm.status}
+                            onChange={(e) =>
+                              setEditForm({ ...editForm, status: e.target.value })
+                            }
+                          >
+                            <option value="upcoming">Upcoming</option>
+                            <option value="live">Live</option>
+                            <option value="completed">Completed</option>
+                            <option value="cancelled">Cancelled</option>
+                          </select>
+                        </label>
+                        <label style={styles.registrationLabel}>
+                          <input
+                            type="checkbox"
+                            checked={editForm.registration_open}
+                            onChange={(e) =>
+                              setEditForm({
+                                ...editForm,
+                                registration_open: e.target.checked,
+                              })
+                            }
+                          />
+                          Registration Open
+                        </label>
+                      </div>
+
+                      <label style={styles.label}>
+                        Tournament Rules
+                        <textarea
+                          style={styles.textarea}
+                          value={editForm.rules}
+                          onChange={(e) =>
+                            setEditForm({ ...editForm, rules: e.target.value })
+                          }
+                          placeholder="Put each rule on a separate line"
+                        />
+                      </label>
+
+                      <div style={styles.payoutSection}>
+                        <h4 style={styles.payoutTitle}>Team Payouts</h4>
+                        <p style={styles.hint}>
+                          These amounts are paid to the entire team for each placement.
+                        </p>
+                        {editPayoutAmounts.map((amount, index) => (
+                          <label key={index} style={styles.label}>
+                            {index + 1}
+                            {index === 0 ? "st" : index === 1 ? "nd" : index === 2 ? "rd" : "th"} Place Payout ($)
+                            <input
+                              type="number"
+                              min="0"
+                              step="0.01"
+                              style={styles.input}
+                              value={amount}
+                              onChange={(e) => {
+                                const updated = [...editPayoutAmounts];
+                                updated[index] = e.target.value;
+                                setEditPayoutAmounts(updated);
+                              }}
+                            />
+                          </label>
+                        ))}
+                        <p style={styles.hint}>
+                          Assigned payouts: ${editPayoutAmounts.reduce(
+                            (total, amount) => total + (Number(amount) || 0), 0
+                          ).toFixed(2)} / ${((Number(editForm.prize_pool) || 0)).toFixed(2)}
+                        </p>
+                      </div>
+
+                      <div style={styles.editActions}>
+                        <button type="submit" disabled={saving} style={styles.createButton}>
+                          {saving ? "Saving Changes..." : "Save Changes"}
+                        </button>
+                        <button type="button" onClick={cancelEditing} style={styles.cancelButton}>
+                          Cancel
+                        </button>
+                      </div>
+                    </form>
+                  )}
+
                   <div style={styles.cardControls}>
                     <label style={styles.controlLabel}>
                       PR Tier
@@ -587,6 +963,14 @@ export default function TournamentManagementPage() {
                       />
                       Registration Open
                     </label>
+
+                    <button
+                      type="button"
+                      onClick={() => beginEditing(tournament)}
+                      style={styles.editButton}
+                    >
+                      Edit
+                    </button>
 
                     <button
                       type="button"
@@ -843,6 +1227,42 @@ const styles: Record<string, React.CSSProperties> = {
     gap: "8px",
     color: "#ddd",
     fontSize: "12px",
+  },
+  editForm: {
+    background: "#101010",
+    border: "1px solid #493030",
+    borderRadius: "8px",
+    padding: "20px",
+    marginTop: "18px",
+    display: "flex",
+    flexDirection: "column",
+    gap: "16px",
+  },
+  editTitle: {
+    margin: 0,
+    color: "#fff",
+    fontSize: "16px",
+  },
+  editActions: {
+    display: "flex",
+    gap: "10px",
+    flexWrap: "wrap",
+  },
+  editButton: {
+    background: "#252525",
+    border: "1px solid #555",
+    color: "#fff",
+    padding: "9px 13px",
+    borderRadius: "5px",
+    cursor: "pointer",
+  },
+  cancelButton: {
+    background: "#252525",
+    border: "1px solid #555",
+    color: "#ddd",
+    padding: "12px 18px",
+    borderRadius: "6px",
+    cursor: "pointer",
   },
   deleteButton: {
     background: "#351515",

@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { useParams } from "next/navigation";
+import Link from "next/link";
 import { createClient } from "@/lib/supabase/client";
 import TournamentChat from "@/app/components/tournament-chat";
 
@@ -36,7 +37,17 @@ type LeaderboardEntry = {
   points: number;
 };
 
-type Tab = "overview" | "prizes" | "leaderboard" | "chat";
+type TournamentTeamPlayer = {
+  registration_id: string;
+  team_name: string | null;
+  captain_id: string;
+  player_id: string;
+  username: string;
+  avatar_url: string | null;
+  role: string | null;
+};
+
+type Tab = "overview" | "teams" | "prizes" | "leaderboard" | "chat";
 
 export default function TournamentDetailPage() {
   const supabase = createClient();
@@ -47,6 +58,7 @@ export default function TournamentDetailPage() {
   const [tournament, setTournament] = useState<Tournament | null>(null);
   const [payouts, setPayouts] = useState<Payout[]>([]);
   const [leaderboard, setLeaderboard] = useState<LeaderboardEntry[]>([]);
+  const [teams, setTeams] = useState<TournamentTeamPlayer[]>([]);
   const [activeTab, setActiveTab] = useState<Tab>("overview");
   const [canAccessChat, setCanAccessChat] = useState(false);
   const [chatAccessLoading, setChatAccessLoading] = useState(true);
@@ -87,9 +99,27 @@ export default function TournamentDetailPage() {
         }
       );
 
-      setCanAccessChat(!chatAccessError && chatAccess === true);
+      const hasTournamentAccess = !chatAccessError && chatAccess === true;
+      setCanAccessChat(hasTournamentAccess);
+
+      // The same server-side access check protects the accepted team list.
+      if (hasTournamentAccess) {
+        const { data: teamData, error: teamError } = await supabase.rpc(
+          "get_tournament_teams",
+          { p_tournament_id: tournamentId }
+        );
+
+        if (teamError) {
+          setMessage("Team list could not be loaded: " + teamError.message);
+        } else {
+          setTeams((teamData || []) as TournamentTeamPlayer[]);
+        }
+      } else {
+        setTeams([]);
+      }
     } else {
       setCanAccessChat(false);
+      setTeams([]);
     }
 
     setChatAccessLoading(false);
@@ -218,6 +248,15 @@ export default function TournamentDetailPage() {
           Overview
         </button>
 
+        {!chatAccessLoading && canAccessChat && (
+          <button
+            style={activeTab === "teams" ? styles.activeTab : styles.tab}
+            onClick={() => setActiveTab("teams")}
+          >
+            Teams
+          </button>
+        )}
+
         <button
           style={activeTab === "prizes" ? styles.activeTab : styles.tab}
           onClick={() => setActiveTab("prizes")}
@@ -276,6 +315,77 @@ export default function TournamentDetailPage() {
             <a href="/tournaments" style={styles.registerButton}>
               Register for Tournament
             </a>
+          )}
+        </section>
+      )}
+
+      {activeTab === "teams" && canAccessChat && (
+        <section style={styles.contentCard}>
+          <h2 style={styles.sectionTitle}>Accepted Teams</h2>
+          <p style={styles.description}>
+            All teams approved for this tournament. Select a player to view their profile.
+          </p>
+
+          {teams.length === 0 ? (
+            <div style={styles.emptyLeaderboard}>
+              <h3>No Accepted Teams Yet</h3>
+              <p>Accepted teams will appear here once MTDP staff approves them.</p>
+            </div>
+          ) : (
+            <div style={styles.acceptedTeamsList}>
+              {Array.from(new Set(teams.map((player) => player.registration_id))).map(
+                (registrationId) => {
+                  const teamPlayers = teams.filter(
+                    (player) => player.registration_id === registrationId
+                  );
+                  const teamName = teamPlayers[0]?.team_name?.trim();
+
+                  return (
+                    <article key={registrationId} style={styles.acceptedTeamCard}>
+                      <h3 style={styles.acceptedTeamName}>
+                        {teamName || teamPlayers[0]?.username + "'s Team"}
+                      </h3>
+
+                      <div style={styles.acceptedTeamPlayers}>
+                        {teamPlayers.map((player) => (
+                          <div key={player.player_id} style={styles.acceptedPlayerRow}>
+                            <div style={styles.acceptedPlayerIdentity}>
+                              {player.avatar_url ? (
+                                <img
+                                  src={player.avatar_url}
+                                  alt=""
+                                  style={styles.acceptedPlayerAvatar}
+                                />
+                              ) : (
+                                <div style={styles.acceptedPlayerAvatarPlaceholder}>
+                                  {(player.username || "?").charAt(0).toUpperCase()}
+                                </div>
+                              )}
+                              <div>
+                                <Link
+                                  href={`/players/${player.player_id}`}
+                                  style={styles.acceptedPlayerLink}
+                                >
+                                  {player.username}
+                                </Link>
+                                <p style={styles.acceptedPlayerRole}>
+                                  {player.player_id === player.captain_id
+                                    ? "Team Captain"
+                                    : player.role || "Player"}
+                                </p>
+                              </div>
+                            </div>
+                            {player.player_id === player.captain_id && (
+                              <span style={styles.captainTag}>CAPTAIN</span>
+                            )}
+                          </div>
+                        ))}
+                      </div>
+                    </article>
+                  );
+                }
+              )}
+            </div>
           )}
         </section>
       )}
@@ -624,6 +734,73 @@ const styles: Record<string, React.CSSProperties> = {
     flexDirection: "column",
     gap: "5px",
     textAlign: "center",
+  },
+  acceptedTeamsList: {
+    display: "grid",
+    gridTemplateColumns: "repeat(auto-fit, minmax(260px, 1fr))",
+    gap: "15px",
+    marginTop: "25px",
+  },
+  acceptedTeamCard: {
+    background: "#191919",
+    border: "1px solid #292929",
+    borderRadius: "8px",
+    padding: "18px",
+  },
+  acceptedTeamName: {
+    margin: "0 0 12px",
+    fontSize: "17px",
+  },
+  acceptedTeamPlayers: {
+    display: "flex",
+    flexDirection: "column",
+  },
+  acceptedPlayerRow: {
+    display: "flex",
+    justifyContent: "space-between",
+    alignItems: "center",
+    gap: "10px",
+    borderTop: "1px solid #303030",
+    padding: "12px 0",
+  },
+  acceptedPlayerIdentity: {
+    display: "flex",
+    alignItems: "center",
+    gap: "10px",
+    minWidth: 0,
+  },
+  acceptedPlayerAvatar: {
+    width: "36px",
+    height: "36px",
+    borderRadius: "50%",
+    objectFit: "cover",
+  },
+  acceptedPlayerAvatarPlaceholder: {
+    width: "36px",
+    height: "36px",
+    borderRadius: "50%",
+    background: "#303030",
+    display: "flex",
+    alignItems: "center",
+    justifyContent: "center",
+    fontWeight: "bold",
+  },
+  acceptedPlayerLink: {
+    color: "#fff",
+    textDecoration: "none",
+    fontWeight: "bold",
+    fontSize: "13px",
+  },
+  acceptedPlayerRole: {
+    color: "#888",
+    fontSize: "11px",
+    margin: "5px 0 0",
+  },
+  captainTag: {
+    color: "#ff6666",
+    fontSize: "9px",
+    fontWeight: "bold",
+    letterSpacing: "1px",
   },
   message: {
     color: "#ff7777",

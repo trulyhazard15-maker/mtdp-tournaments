@@ -37,6 +37,7 @@ function SidebarContent() {
   const links = [
     { name: "Home", href: "/" },
     { name: "Schedule", href: "/schedule" },
+    { name: "Players", href: "/players" },
     { name: "Register", href: "/tournaments" },
     { name: "Account", href: "/account" },
   ];
@@ -50,7 +51,10 @@ function SidebarContent() {
 
       <nav>
         {links.map((link) => {
-          const active = pathname === link.href;
+          const active =
+            pathname === link.href ||
+            (link.href === "/players" &&
+              pathname.startsWith("/players/"));
 
           return (
             <Link

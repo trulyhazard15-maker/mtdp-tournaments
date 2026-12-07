@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import Link from "next/link";
 import { createClient } from "@/lib/supabase/client";
 
 type Tournament = {
@@ -12,6 +13,8 @@ type Tournament = {
   prize_pool: number;
   description: string | null;
   map_code: string | null;
+  status: string;
+  registration_open: boolean;
 };
 
 type Player = {
@@ -29,6 +32,12 @@ type Registration = {
   created_at: string;
 };
 
+type TeamMember = {
+  id: string;
+  registration_id: string;
+  player_id: string;
+};
+
 export default function TournamentRegistrationPage() {
   const [supabase] = useState(() => createClient());
 
@@ -39,6 +48,9 @@ export default function TournamentRegistrationPage() {
   const [tournaments, setTournaments] = useState<Tournament[]>([]);
   const [submittedRegistrations, setSubmittedRegistrations] =
     useState<Registration[]>([]);
+
+  const [players, setPlayers] = useState<Player[]>([]);
+  const [members, setMembers] = useState<TeamMember[]>([]);
 
   const [selectedTournament, setSelectedTournament] =
     useState<Tournament | null>(null);
@@ -81,12 +93,14 @@ export default function TournamentRegistrationPage() {
 
     setUsername(profile.username);
 
+    // Load all tournaments so past and accepted registrations
+    // can still display their tournament details.
     const { data: tournamentData, error: tournamentError } =
       await supabase
         .from("tournaments")
-        .select("*")
-        .eq("registration_open", true)
-        .eq("status", "upcoming")
+        .select(
+          "id, name, format, tournament_date, start_time, prize_pool, description, map_code, status, registration_open"
+        )
         .order("tournament_date", { ascending: true });
 
     if (tournamentError) {
@@ -97,8 +111,6 @@ export default function TournamentRegistrationPage() {
 
     setTournaments((tournamentData || []) as Tournament[]);
 
-    // Supabase RLS returns applications where this player
-    // is either the captain or a registered team member.
     const { data: registrationData, error: registrationError } =
       await supabase
         .from("tournament_registrations")
@@ -111,9 +123,51 @@ export default function TournamentRegistrationPage() {
       return;
     }
 
-    setSubmittedRegistrations(
-      (registrationData || []) as Registration[]
-    );
+    const registrations = (registrationData || []) as Registration[];
+    setSubmittedRegistrations(registrations);
+
+    // Load the roster for the player's submitted registrations.
+    const registrationIds = registrations.map((registration) => registration.id);
+
+    if (registrationIds.length > 0) {
+      const { data: memberData, error: memberError } = await supabase
+        .from("tournament_registration_members")
+        .select("id, registration_id, player_id")
+        .in("registration_id", registrationIds);
+
+      if (memberError) {
+        setMessage(
+          "Your applications loaded, but team members could not be loaded: " +
+            memberError.message
+        );
+      } else {
+        const loadedMembers = (memberData || []) as TeamMember[];
+        setMembers(loadedMembers);
+
+        const playerIds = [
+          ...new Set([
+            ...loadedMembers.map((member) => member.player_id),
+            ...registrations.map((registration) => registration.captain_id),
+          ]),
+        ];
+
+        if (playerIds.length > 0) {
+          const { data: playerData, error: playerError } = await supabase
+            .from("profiles")
+            .select("id, username, avatar_url")
+            .in("id", playerIds);
+
+          if (playerError) {
+            setMessage(
+              "Your applications loaded, but player names could not be loaded: " +
+                playerError.message
+            );
+          } else {
+            setPlayers((playerData || []) as Player[]);
+          }
+        }
+      }
+    }
 
     setLoading(false);
   }
@@ -179,10 +233,32 @@ export default function TournamentRegistrationPage() {
     setMessage("");
   }
 
-  function getTournamentName(tournamentId: string) {
-    return tournaments.find(
-      (tournament) => tournament.id === tournamentId
-    )?.name || "Tournament";
+  function getTournament(id: string) {
+    return tournaments.find((tournament) => tournament.id === id);
+  }
+
+  function getPlayer(id: string) {
+    return players.find((player) => player.id === id);
+  }
+
+  function getTeamMembers(registration: Registration) {
+    const registeredMembers = members
+      .filter((member) => member.registration_id === registration.id)
+      .map((member) => getPlayer(member.player_id))
+      .filter((player): player is Player => Boolean(player));
+
+    // Make sure the captain appears even if the captain's
+    // membership row is missing.
+    const captain = getPlayer(registration.captain_id);
+
+    if (
+      captain &&
+      !registeredMembers.some((player) => player.id === captain.id)
+    ) {
+      registeredMembers.unshift(captain);
+    }
+
+    return registeredMembers;
   }
 
   function getStatusText(status: string) {
@@ -190,11 +266,11 @@ export default function TournamentRegistrationPage() {
       case "pending":
         return "Waiting for MTDP Review";
       case "accepted":
-        return "Accepted";
+        return "Your team has been accepted";
       case "rejected":
-        return "Rejected";
+        return "Your application was not accepted";
       case "withdrawn":
-        return "Withdrawn";
+        return "Application withdrawn";
       default:
         return status.toUpperCase();
     }
@@ -216,8 +292,6 @@ export default function TournamentRegistrationPage() {
   async function submitRegistration() {
     if (!selectedTournament || saving) return;
 
-    // Prevent another application for a tournament
-    // where this player is already registered.
     const alreadyApplied = submittedRegistrations.some(
       (registration) =>
         registration.tournament_id === selectedTournament.id
@@ -264,7 +338,7 @@ export default function TournamentRegistrationPage() {
       return;
     }
 
-    const members = [
+    const membersToInsert = [
       {
         registration_id: registration.id,
         player_id: userId,
@@ -277,7 +351,7 @@ export default function TournamentRegistrationPage() {
 
     const { error: membersError } = await supabase
       .from("tournament_registration_members")
-      .insert(members);
+      .insert(membersToInsert);
 
     if (membersError) {
       setMessage(
@@ -285,7 +359,6 @@ export default function TournamentRegistrationPage() {
           membersError.message
       );
 
-      // The captain's application still exists.
       setSubmittedRegistrations((current) => [
         registration as Registration,
         ...current,
@@ -303,6 +376,32 @@ export default function TournamentRegistrationPage() {
       ...current,
     ]);
 
+    setMembers((current) => [
+      ...current,
+      ...membersToInsert.map((member, index) => ({
+        id: `new-${registration.id}-${index}`,
+        ...member,
+      })),
+    ]);
+
+    setPlayers((current) => {
+      const newPlayers = [
+        {
+          id: userId,
+          username,
+          avatar_url: null,
+        },
+        ...teammates,
+      ];
+
+      const existingIds = new Set(current.map((player) => player.id));
+
+      return [
+        ...current,
+        ...newPlayers.filter((player) => !existingIds.has(player.id)),
+      ];
+    });
+
     setMessage(
       "Your tournament application has been submitted successfully!"
     );
@@ -315,25 +414,21 @@ export default function TournamentRegistrationPage() {
     setSaving(false);
   }
 
-  // Hide tournaments where this player already has an application.
   const availableTournaments = tournaments.filter(
     (tournament) =>
+      tournament.registration_open &&
+      tournament.status === "upcoming" &&
       !submittedRegistrations.some(
         (registration) =>
           registration.tournament_id === tournament.id
       )
   );
 
-  // Match submitted applications with their tournament details.
-  const myApplications = submittedRegistrations.map(
-    (registration) => ({
-      registration,
-      tournament: tournaments.find(
-        (tournament) =>
-          tournament.id === registration.tournament_id
-      ),
-    })
-  );
+  const myApplications = submittedRegistrations.map((registration) => ({
+    registration,
+    tournament: getTournament(registration.tournament_id),
+    team: getTeamMembers(registration),
+  }));
 
   if (loading) {
     return (
@@ -377,7 +472,7 @@ export default function TournamentRegistrationPage() {
             ) : (
               <div style={styles.tournamentList}>
                 {myApplications.map(
-                  ({ registration, tournament }) => (
+                  ({ registration, tournament, team }) => (
                     <article
                       key={registration.id}
                       style={styles.card}
@@ -389,8 +484,12 @@ export default function TournamentRegistrationPage() {
                           </span>
 
                           <h3 style={styles.tournamentName}>
-                            {tournament?.name ||
-                              getTournamentName(registration.tournament_id)}
+                            <Link
+                              href={`/tournaments/${registration.tournament_id}`}
+                              style={styles.tournamentLink}
+                            >
+                              {tournament?.name || "View Tournament"}
+                            </Link>
                           </h3>
 
                           {registration.team_name && (
@@ -414,6 +513,73 @@ export default function TournamentRegistrationPage() {
                         {getStatusText(registration.status)}
                       </p>
 
+                      {tournament?.tournament_date && (
+                        <p style={styles.details}>
+                          Date: {tournament.tournament_date}
+                          {tournament.start_time
+                            ? ` · ${tournament.start_time}`
+                            : ""}
+                        </p>
+                      )}
+
+                      <div style={styles.teamSection}>
+                        <h4 style={styles.teamHeading}>
+                          {registration.status === "accepted"
+                            ? "Accepted Team"
+                            : "Registered Team"}
+                        </h4>
+
+                        {team.length > 0 ? (
+                          team.map((player) => (
+                            <div
+                              key={player.id}
+                              style={styles.playerRow}
+                            >
+                              <div style={styles.playerIdentity}>
+                                {player.avatar_url ? (
+                                  <img
+                                    src={player.avatar_url}
+                                    alt=""
+                                    style={styles.playerAvatar}
+                                  />
+                                ) : (
+                                  <div style={styles.playerAvatarPlaceholder}>
+                                    {(player.username || "?")
+                                      .charAt(0)
+                                      .toUpperCase()}
+                                  </div>
+                                )}
+
+                                <div>
+                                  <Link
+                                    href={`/players/${player.id}`}
+                                    style={styles.playerLink}
+                                  >
+                                    {player.username || "Unknown Player"}
+                                  </Link>
+
+                                  <p style={styles.playerRole}>
+                                    {player.id === registration.captain_id
+                                      ? "Team Captain"
+                                      : "Teammate"}
+                                  </p>
+                                </div>
+                              </div>
+
+                              {player.id === registration.captain_id && (
+                                <span style={styles.captainBadge}>
+                                  CAPTAIN
+                                </span>
+                              )}
+                            </div>
+                          ))
+                        ) : (
+                          <p style={styles.details}>
+                            Team information is not available.
+                          </p>
+                        )}
+                      </div>
+
                       <p style={styles.details}>
                         Submitted:{" "}
                         {new Date(
@@ -421,11 +587,20 @@ export default function TournamentRegistrationPage() {
                         ).toLocaleString()}
                       </p>
 
-                      <div style={styles.submittedNotice}>
-                        You have already submitted an application
-                        for this tournament. Registration is no
-                        longer available.
-                      </div>
+                      {registration.status === "accepted" ? (
+                        <Link
+                          href={`/tournaments/${registration.tournament_id}`}
+                          style={styles.tournamentButton}
+                        >
+                          View Tournament
+                        </Link>
+                      ) : (
+                        <div style={styles.submittedNotice}>
+                          You have already submitted an application
+                          for this tournament. Registration is no
+                          longer available.
+                        </div>
+                      )}
                     </article>
                   )
                 )}
@@ -615,6 +790,7 @@ const styles: Record<string, React.CSSProperties> = {
     padding: "40px",
     fontFamily: "Arial, sans-serif",
   },
+
   header: {
     display: "flex",
     justifyContent: "space-between",
@@ -623,19 +799,23 @@ const styles: Record<string, React.CSSProperties> = {
     gap: "20px",
     marginBottom: "40px",
   },
+
   eyebrow: {
     color: "#E53939",
     fontSize: "12px",
     fontWeight: "bold",
     letterSpacing: "2px",
   },
+
   title: {
     fontSize: "32px",
     margin: "8px 0",
   },
+
   subtitle: {
     color: "#999",
   },
+
   backButton: {
     color: "#fff",
     textDecoration: "none",
@@ -643,24 +823,29 @@ const styles: Record<string, React.CSSProperties> = {
     padding: "12px 18px",
     borderRadius: "6px",
   },
+
   sectionTitle: {
     fontSize: "23px",
     margin: "10px 0 22px",
   },
+
   applicationsSection: {
     marginBottom: "40px",
   },
+
   tournamentList: {
     display: "grid",
     gridTemplateColumns: "repeat(auto-fit, minmax(270px, 1fr))",
     gap: "18px",
   },
+
   card: {
     background: "#151515",
     border: "1px solid #303030",
     borderRadius: "9px",
     padding: "22px",
   },
+
   cardTop: {
     display: "flex",
     justifyContent: "space-between",
@@ -668,48 +853,128 @@ const styles: Record<string, React.CSSProperties> = {
     flexWrap: "wrap",
     gap: "12px",
   },
+
   format: {
     color: "#E55B5B",
     fontSize: "11px",
     fontWeight: "bold",
     textTransform: "uppercase",
   },
+
   tournamentName: {
     fontSize: "19px",
     margin: "8px 0",
   },
+
+  tournamentLink: {
+    color: "#fff",
+    textDecoration: "none",
+  },
+
   openBadge: {
     color: "#8BD99B",
     fontSize: "9px",
     fontWeight: "bold",
   },
+
   status: {
     padding: "7px 10px",
     borderRadius: "4px",
     fontSize: "10px",
     fontWeight: "bold",
   },
+
   pendingStatus: {
     color: "#E9C56A",
     background: "#39301B",
   },
+
   acceptedStatus: {
     color: "#8BD99B",
     background: "#173522",
   },
+
   rejectedStatus: {
     color: "#ff8888",
     background: "#351515",
   },
+
   withdrawnStatus: {
     color: "#aaa",
     background: "#292929",
   },
+
   details: {
     color: "#999",
     fontSize: "13px",
     lineHeight: 1.6,
   },
+
+  teamSection: {
+    marginTop: "20px",
+    borderTop: "1px solid #333",
+    paddingTop: "15px",
+  },
+
+  teamHeading: {
+    fontSize: "13px",
+    color: "#aaa",
+    marginBottom: "12px",
+  },
+
+  playerRow: {
+    display: "flex",
+    justifyContent: "space-between",
+    alignItems: "center",
+    borderTop: "1px solid #292929",
+    padding: "12px 0",
+    gap: "12px",
+  },
+
+  playerIdentity: {
+    display: "flex",
+    alignItems: "center",
+    gap: "11px",
+  },
+
+  playerAvatar: {
+    width: "36px",
+    height: "36px",
+    borderRadius: "50%",
+    objectFit: "cover",
+  },
+
+  playerAvatarPlaceholder: {
+    width: "36px",
+    height: "36px",
+    borderRadius: "50%",
+    background: "#292929",
+    display: "flex",
+    alignItems: "center",
+    justifyContent: "center",
+    fontWeight: "bold",
+  },
+
+  playerLink: {
+    color: "#fff",
+    textDecoration: "none",
+    fontWeight: "bold",
+    fontSize: "13px",
+  },
+
+  playerRole: {
+    color: "#888",
+    fontSize: "11px",
+    margin: "5px 0 0",
+  },
+
+  captainBadge: {
+    color: "#E55B5B",
+    fontSize: "9px",
+    fontWeight: "bold",
+    letterSpacing: "1px",
+  },
+
   registerButton: {
     width: "100%",
     background: "#C92828",
@@ -721,6 +986,22 @@ const styles: Record<string, React.CSSProperties> = {
     cursor: "pointer",
     marginTop: "15px",
   },
+
+  tournamentButton: {
+    display: "block",
+    width: "100%",
+    boxSizing: "border-box",
+    background: "#242424",
+    border: "1px solid #444",
+    color: "#fff",
+    borderRadius: "6px",
+    padding: "13px",
+    fontWeight: "bold",
+    textAlign: "center",
+    textDecoration: "none",
+    marginTop: "15px",
+  },
+
   empty: {
     background: "#151515",
     border: "1px solid #303030",
@@ -729,6 +1010,7 @@ const styles: Record<string, React.CSSProperties> = {
     color: "#999",
     textAlign: "center",
   },
+
   formCard: {
     maxWidth: "650px",
     background: "#151515",
@@ -736,6 +1018,7 @@ const styles: Record<string, React.CSSProperties> = {
     borderRadius: "9px",
     padding: "25px",
   },
+
   backText: {
     background: "transparent",
     border: "none",
@@ -744,6 +1027,7 @@ const styles: Record<string, React.CSSProperties> = {
     padding: "0",
     marginBottom: "25px",
   },
+
   teamBox: {
     background: "#101010",
     border: "1px solid #333",
@@ -751,22 +1035,12 @@ const styles: Record<string, React.CSSProperties> = {
     padding: "16px",
     margin: "20px 0",
   },
+
   teamTitle: {
     fontSize: "16px",
     marginTop: 0,
   },
-  playerRow: {
-    display: "flex",
-    justifyContent: "space-between",
-    alignItems: "center",
-    borderTop: "1px solid #292929",
-    padding: "12px 0",
-  },
-  playerRole: {
-    color: "#888",
-    fontSize: "11px",
-    margin: "5px 0 0",
-  },
+
   removeButton: {
     background: "#351515",
     border: "1px solid #743030",
@@ -775,6 +1049,7 @@ const styles: Record<string, React.CSSProperties> = {
     borderRadius: "5px",
     cursor: "pointer",
   },
+
   label: {
     display: "flex",
     flexDirection: "column",
@@ -783,6 +1058,7 @@ const styles: Record<string, React.CSSProperties> = {
     fontWeight: "bold",
     marginTop: "18px",
   },
+
   input: {
     background: "#1c1c1c",
     border: "1px solid #383838",
@@ -792,6 +1068,7 @@ const styles: Record<string, React.CSSProperties> = {
     width: "100%",
     boxSizing: "border-box",
   },
+
   searchResults: {
     background: "#202020",
     border: "1px solid #383838",
@@ -799,6 +1076,7 @@ const styles: Record<string, React.CSSProperties> = {
     marginTop: "8px",
     overflow: "hidden",
   },
+
   searchPlayer: {
     width: "100%",
     display: "flex",
@@ -811,13 +1089,16 @@ const styles: Record<string, React.CSSProperties> = {
     cursor: "pointer",
     textAlign: "left",
   },
+
   addText: {
     color: "#8BD99B",
   },
+
   hint: {
     color: "#888",
     fontSize: "12px",
   },
+
   notice: {
     background: "#202020",
     border: "1px solid #383838",
@@ -828,6 +1109,7 @@ const styles: Record<string, React.CSSProperties> = {
     lineHeight: 1.5,
     marginTop: "20px",
   },
+
   submittedNotice: {
     background: "#202020",
     border: "1px solid #383838",
@@ -838,6 +1120,7 @@ const styles: Record<string, React.CSSProperties> = {
     lineHeight: 1.5,
     marginTop: "15px",
   },
+
   message: {
     background: "#202020",
     border: "1px solid #444",

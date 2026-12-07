@@ -6,6 +6,10 @@ import { createClient } from "@/lib/supabase/client";
 type Tournament = {
   id: string;
   name: string;
+  format: string | null;
+  tournament_date: string | null;
+  start_time: string | null;
+  status: string | null;
 };
 
 type Player = {
@@ -88,7 +92,7 @@ export default function AdminLeaderboardsPage() {
 
     const { data, error } = await supabase
       .from("tournaments")
-      .select("id, name")
+      .select("*")
       .order("tournament_date", { ascending: false });
 
     if (error) {
@@ -417,7 +421,28 @@ export default function AdminLeaderboardsPage() {
 
           {tournaments.map((tournament) => (
             <option key={tournament.id} value={tournament.id}>
-              {tournament.name}
+              {[
+                tournament.name,
+                tournament.tournament_date
+                  ? new Date(
+                      `${tournament.tournament_date}T12:00:00`
+                    ).toLocaleDateString("en-US", {
+                      month: "short",
+                      day: "numeric",
+                      year: "numeric",
+                    })
+                  : "Date not set",
+                tournament.start_time
+                  ? new Date(
+                      `2000-01-01T${tournament.start_time}`
+                    ).toLocaleTimeString("en-US", {
+                      hour: "numeric",
+                      minute: "2-digit",
+                    })
+                  : "Time not set",
+                tournament.format || "Format not set",
+                (tournament.status || "unknown").toUpperCase(),
+              ].join(" · ")}
             </option>
           ))}
         </select>
