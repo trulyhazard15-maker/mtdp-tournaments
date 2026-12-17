@@ -31,6 +31,74 @@ type TeamMember = {
   player_id: string;
 };
 
+
+function getRoleBadgeStyle(role: string): React.CSSProperties {
+  const styles: Record<string, React.CSSProperties> = {
+    Champ: {
+      background: "linear-gradient(110deg, #8f6b16, #f5d77b, #9b741e)",
+      color: "#fff8dc",
+      border: "1px solid #e7c45c",
+      boxShadow: "0 0 14px rgba(231, 196, 92, 0.22)",
+    },
+    Pro: {
+      background: "linear-gradient(110deg, #b9d9ed, #f7fbff, #8ebbd8)",
+      color: "#17364b",
+      border: "1px solid #d9efff",
+    },
+    Prestige: {
+      background: "linear-gradient(110deg, #a832e8, #7d24c9, #4c168d)",
+      color: "#fff",
+      border: "1px solid #d58aff",
+      boxShadow: "0 0 14px rgba(168, 50, 232, 0.28)",
+    },
+    Vanguard: {
+      background: "linear-gradient(110deg, #00d69a, #00a878, #006e59)",
+      color: "#fff",
+      border: "1px solid #38efbd",
+      boxShadow: "0 0 14px rgba(0, 214, 154, 0.22)",
+    },
+    Celestial: {
+      background: "linear-gradient(110deg, #f7b8df, #e85bb9, #a82d91)",
+      color: "#fff",
+      border: "1px solid #ffc9ec",
+    },
+    Booster: {
+      background: "linear-gradient(110deg, #ff4fb8, #d91b86, #8f145f)",
+      color: "#fff",
+      border: "1px solid #ff8bd1",
+    },
+    Ascendant: {
+      background: "linear-gradient(110deg, #1b1b1b, #65151d, #26090d)",
+      color: "#fff",
+      border: "1px solid #9d2935",
+    },
+    Aspirant: {
+      background: "linear-gradient(110deg, #d9dfe8, #9da8b8, #626d7e)",
+      color: "#fff",
+      border: "1px solid #e6edf5",
+      boxShadow: "0 0 12px rgba(190, 202, 218, 0.18)",
+    },
+    Member: {
+      background: "linear-gradient(110deg, #3159d8, #203b9a, #152866)",
+      color: "#fff",
+      border: "1px solid #6386ff",
+    },
+  };
+
+  return {
+    display: "inline-flex",
+    alignItems: "center",
+    justifyContent: "center",
+    padding: "7px 13px",
+    borderRadius: 6,
+    fontSize: 12,
+    fontWeight: 800,
+    letterSpacing: 1,
+    textTransform: "uppercase",
+    ...styles[role || "Member"] || styles.Member,
+  };
+}
+
 export default function RegistrationReviewPage() {
   const supabase = createClient();
 
@@ -41,6 +109,7 @@ export default function RegistrationReviewPage() {
   const [players, setPlayers] = useState<Player[]>([]);
   const [members, setMembers] = useState<TeamMember[]>([]);
   const [filter, setFilter] = useState("pending");
+  const [tournamentFilter, setTournamentFilter] = useState("all");
   const [message, setMessage] = useState("");
   const [updatingId, setUpdatingId] = useState("");
 
@@ -163,17 +232,25 @@ export default function RegistrationReviewPage() {
   const rolePriority: Record<string, number> = {
     Champ: 1,
     Pro: 2,
-    Celestial: 3,
-    Booster: 4,
-    Ascendant: 5,
-    Member: 6,
+    Prestige: 3,
+    Vanguard: 4,
+    Celestial: 5,
+    Booster: 6,
+    Ascendant: 7,
+    Aspirant: 8,
+    Member: 9,
   };
 
   // Sort applications by captain role, then earliest application
   const filteredRegistrations = registrations
     .filter((registration) => {
-      if (filter === "all") return true;
-      return registration.status === filter;
+      const matchesStatus =
+        filter === "all" || registration.status === filter;
+      const matchesTournament =
+        tournamentFilter === "all" ||
+        registration.tournament_id === tournamentFilter;
+
+      return matchesStatus && matchesTournament;
     })
     .sort((a, b) => {
       const captainA = players.find((player) => player.id === a.captain_id);
@@ -263,17 +340,34 @@ export default function RegistrationReviewPage() {
         <div style={styles.filterHeader}>
           <h2 style={styles.sectionTitle}>Applications</h2>
 
-          <select
-            style={styles.filter}
-            value={filter}
-            onChange={(e) => setFilter(e.target.value)}
-          >
-            <option value="pending">Pending</option>
-            <option value="accepted">Accepted</option>
-            <option value="rejected">Rejected</option>
-            <option value="withdrawn">Withdrawn</option>
-            <option value="all">All Applications</option>
-          </select>
+          <div style={styles.filterControls}>
+            <select
+              style={styles.filter}
+              value={filter}
+              onChange={(e) => setFilter(e.target.value)}
+              aria-label="Filter applications by status"
+            >
+              <option value="pending">Pending</option>
+              <option value="accepted">Accepted</option>
+              <option value="rejected">Rejected</option>
+              <option value="withdrawn">Withdrawn</option>
+              <option value="all">All Applications</option>
+            </select>
+
+            <select
+              style={styles.filter}
+              value={tournamentFilter}
+              onChange={(e) => setTournamentFilter(e.target.value)}
+              aria-label="Filter applications by tournament"
+            >
+              <option value="all">All Tournaments</option>
+              {tournaments.map((tournament) => (
+                <option key={tournament.id} value={tournament.id}>
+                  {tournament.name}
+                </option>
+              ))}
+            </select>
+          </div>
         </div>
 
         {filteredRegistrations.length === 0 ? (
@@ -341,7 +435,7 @@ export default function RegistrationReviewPage() {
                         </div>
 
                         <div style={styles.playerDetails}>
-                          <span style={styles.role}>{player.role}</span>
+                          <span style={getRoleBadgeStyle(player.role || "Member")}>{player.role || "Member"}</span>
                           <span style={styles.epic}>
                             Epic: {player.epic_username || "Not linked"}
                           </span>
@@ -357,7 +451,7 @@ export default function RegistrationReviewPage() {
                           <strong>{captain.username}</strong>
                           <p style={styles.playerInfo}>Team Captain</p>
                         </div>
-                        <span style={styles.role}>{captain.role}</span>
+                        <span style={getRoleBadgeStyle(captain.role || "Member")}>{captain.role || "Member"}</span>
                       </div>
                     )}
                   </div>
@@ -491,12 +585,18 @@ const styles: Record<string, React.CSSProperties> = {
     fontSize: "20px",
     margin: 0,
   },
+  filterControls: {
+    display: "flex",
+    flexWrap: "wrap",
+    gap: "10px",
+  },
   filter: {
     background: "#202020",
     border: "1px solid #444",
     borderRadius: "6px",
     padding: "10px",
     color: "#fff",
+    minWidth: "180px",
   },
   applicationList: {
     display: "flex",

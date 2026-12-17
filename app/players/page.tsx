@@ -17,11 +17,66 @@ type Player = {
 const roleOrder = [
   "Champ",
   "Pro",
+  "Prestige",
+  "Vanguard",
   "Celestial",
   "Booster",
   "Ascendant",
+  "Aspirant",
   "Member",
 ];
+
+const roleBadgeStyles: Record<string, React.CSSProperties> = {
+  Champ: {
+    color: "#f5d77a",
+    background: "rgba(245, 215, 122, 0.12)",
+    border: "1px solid rgba(245, 215, 122, 0.4)",
+  },
+  Pro: {
+    color: "#b9e4ff",
+    background: "rgba(185, 228, 255, 0.12)",
+    border: "1px solid rgba(185, 228, 255, 0.35)",
+  },
+  Prestige: {
+    color: "#d8b4ff",
+    background: "rgba(170, 110, 255, 0.14)",
+    border: "1px solid rgba(190, 145, 255, 0.4)",
+  },
+  Vanguard: {
+    color: "#8de0d2",
+    background: "rgba(65, 190, 170, 0.12)",
+    border: "1px solid rgba(95, 210, 190, 0.35)",
+  },
+  Celestial: {
+    color: "#ffb5df",
+    background: "rgba(255, 105, 190, 0.12)",
+    border: "1px solid rgba(255, 145, 210, 0.4)",
+  },
+  Booster: {
+    color: "#ff75a8",
+    background: "rgba(255, 55, 125, 0.13)",
+    border: "1px solid rgba(255, 90, 150, 0.4)",
+  },
+  Ascendant: {
+    color: "#d5d5d5",
+    background: "rgba(95, 20, 30, 0.35)",
+    border: "1px solid rgba(150, 45, 55, 0.55)",
+  },
+  Aspirant: {
+    color: "#9dbbff",
+    background: "rgba(75, 115, 220, 0.14)",
+    border: "1px solid rgba(110, 150, 255, 0.4)",
+  },
+  Member: {
+    color: "#8fb4ff",
+    background: "rgba(45, 95, 210, 0.14)",
+    border: "1px solid rgba(75, 125, 235, 0.4)",
+  },
+};
+
+function getRoleBadgeStyle(role: string | null): React.CSSProperties {
+  return roleBadgeStyles[role || "Member"] || roleBadgeStyles.Member;
+}
 
 export default function PlayersPage() {
   const [players, setPlayers] = useState<Player[]>([]);
@@ -67,9 +122,11 @@ export default function PlayersPage() {
       if (earningsDifference !== 0) return earningsDifference;
     }
 
+    const roleA = roleOrder.indexOf(a.role || "Member");
+    const roleB = roleOrder.indexOf(b.role || "Member");
     const roleDifference =
-      roleOrder.indexOf(a.role || "Member") -
-      roleOrder.indexOf(b.role || "Member");
+      (roleA === -1 ? roleOrder.length : roleA) -
+      (roleB === -1 ? roleOrder.length : roleB);
 
     if (roleDifference !== 0) return roleDifference;
 
@@ -158,9 +215,14 @@ export default function PlayersPage() {
                         {player.username || "Unknown Player"}
                       </div>
 
-                      <div style={styles.role}>
-                        {player.role || "Member"}
-                      </div>
+                      <span
+                        style={{
+                          ...styles.role,
+                          ...getRoleBadgeStyle(player.role),
+                        }}
+                      >
+                        {(player.role || "Member").toUpperCase()}
+                      </span>
 
                       {player.epic_username && (
                         <div style={styles.epic}>
@@ -305,9 +367,13 @@ const styles: Record<string, React.CSSProperties> = {
     fontSize: 15,
   },
   role: {
-    color: "#ff4655",
-    fontSize: 11,
-    marginTop: 3,
+    display: "inline-block",
+    fontSize: 10,
+    fontWeight: 800,
+    letterSpacing: 0.8,
+    marginTop: 5,
+    padding: "3px 7px",
+    borderRadius: 4,
   },
   epic: {
     color: "#777",

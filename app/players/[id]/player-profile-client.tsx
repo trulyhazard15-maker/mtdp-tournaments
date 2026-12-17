@@ -33,6 +33,79 @@ type TournamentResult = {
   } | null;
 };
 
+
+function getRoleBadgeStyle(role: string): React.CSSProperties {
+  const styles: Record<string, React.CSSProperties> = {
+    Champ: {
+      background: "linear-gradient(110deg, #8f6b16, #f5d77b, #9b741e)",
+      color: "#fff8dc",
+      border: "1px solid #e7c45c",
+      boxShadow: "0 0 14px rgba(231, 196, 92, 0.22)",
+    },
+    Pro: {
+      background: "linear-gradient(110deg, #b9d9ed, #f7fbff, #8ebbd8)",
+      color: "#17364b",
+      border: "1px solid #d9efff",
+    },
+    Prestige: {
+      background: "linear-gradient(110deg, #a832e8, #7d24c9, #4c168d)",
+      color: "#fff",
+      border: "1px solid #d58aff",
+      boxShadow: "0 0 14px rgba(168, 50, 232, 0.28)",
+    },
+    Vanguard: {
+      background: "linear-gradient(110deg, #00d69a, #00a878, #006e59)",
+      color: "#fff",
+      border: "1px solid #38efbd",
+      boxShadow: "0 0 14px rgba(0, 214, 154, 0.22)",
+    },
+    Celestial: {
+      background: "linear-gradient(110deg, #f7b8df, #e85bb9, #a82d91)",
+      color: "#fff",
+      border: "1px solid #ffc9ec",
+    },
+    Booster: {
+      background: "linear-gradient(110deg, #ff4fb8, #d91b86, #8f145f)",
+      color: "#fff",
+      border: "1px solid #ff8bd1",
+    },
+    Ascendant: {
+      background: "linear-gradient(110deg, #1b1b1b, #65151d, #26090d)",
+      color: "#fff",
+      border: "1px solid #9d2935",
+    },
+    Aspirant: {
+      background: "linear-gradient(110deg, #d9dfe8, #9da8b8, #626d7e)",
+      color: "#fff",
+      border: "1px solid #e6edf5",
+      boxShadow: "0 0 12px rgba(190, 202, 218, 0.18)",
+    },
+    Member: {
+      background: "linear-gradient(110deg, #3159d8, #203b9a, #152866)",
+      color: "#fff",
+      border: "1px solid #6386ff",
+    },
+  };
+
+  const normalizedRole = (role || "Member").trim().toLowerCase();
+  const matchingRole = Object.keys(styles).find(
+    (name) => name.toLowerCase() === normalizedRole
+  );
+
+  return {
+    display: "inline-flex",
+    alignItems: "center",
+    justifyContent: "center",
+    padding: "7px 13px",
+    borderRadius: 6,
+    fontSize: 12,
+    fontWeight: 800,
+    letterSpacing: 1,
+    textTransform: "uppercase",
+    ...(styles[matchingRole || "Member"] || styles.Member),
+  };
+}
+
 export default function PlayerProfileClient({
   playerId,
 }: {
@@ -224,9 +297,9 @@ export default function PlayerProfileClient({
                 {player.username || "Unknown Player"}
               </h1>
 
-              <p style={styles.role}>
+              <span style={getRoleBadgeStyle(player.role || "Member")}>
                 {player.role || "Member"}
-              </p>
+              </span>
 
               {player.epic_username && (
                 <p style={styles.epic}>
@@ -425,11 +498,6 @@ const styles: Record<string, React.CSSProperties> = {
     margin: "8px 0",
   },
 
-  role: {
-    color: "#ff4655",
-    fontWeight: "bold",
-    margin: 0,
-  },
 
   epic: {
     color: "#888",

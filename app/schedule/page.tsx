@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { createClient } from "@/lib/supabase/client";
 
@@ -19,19 +19,47 @@ type Tournament = {
 
 export default function Schedule() {
   const supabase = createClient();
+  const calendarRef = useRef<HTMLDivElement>(null);
 
   const [events, setEvents] = useState<Tournament[]>([]);
   const [loading, setLoading] = useState(true);
   const [message, setMessage] = useState("");
   const [firstEvent, setFirstEvent] = useState(0);
   const [selectedDay, setSelectedDay] = useState<number | null>(null);
-
-  // Start with December 2026 to avoid the Next.js prerender error.
   const [month, setMonth] = useState(new Date(2026, 11, 1));
+  const [today, setToday] = useState("");
+  const [scrollToCalendar, setScrollToCalendar] = useState(false);
 
   useEffect(() => {
+    const now = new Date();
+
+    const todayString = [
+      now.getFullYear(),
+      String(now.getMonth() + 1).padStart(2, "0"),
+      String(now.getDate()).padStart(2, "0"),
+    ].join("-");
+
+    setToday(todayString);
+    setMonth(new Date(now.getFullYear(), now.getMonth(), 1));
+    setSelectedDay(now.getDate());
+
     loadTournaments();
   }, []);
+
+  useEffect(() => {
+    if (!scrollToCalendar) return;
+
+    const timer = window.setTimeout(() => {
+      calendarRef.current?.scrollIntoView({
+        behavior: "smooth",
+        block: "start",
+      });
+
+      setScrollToCalendar(false);
+    }, 150);
+
+    return () => window.clearTimeout(timer);
+  }, [scrollToCalendar, month, selectedDay]);
 
   async function loadTournaments() {
     setLoading(true);
@@ -54,6 +82,50 @@ export default function Schedule() {
     setLoading(false);
   }
 
+  const sortedEvents = [...events].sort((a, b) => {
+    if (!a.tournament_date) return 1;
+    if (!b.tournament_date) return -1;
+
+    const dateComparison = a.tournament_date.localeCompare(
+      b.tournament_date
+    );
+
+    if (dateComparison !== 0) return dateComparison;
+
+    return (a.start_time || "").localeCompare(b.start_time || "");
+  });
+
+  const upcomingEvents = sortedEvents.filter((event) => {
+    if (!event.tournament_date || !today) return false;
+
+    const status = event.status.toLowerCase();
+
+    return (
+      event.tournament_date >= today &&
+      !["completed", "cancelled", "canceled"].includes(status)
+    );
+  });
+
+  useEffect(() => {
+    if (!today || sortedEvents.length === 0) return;
+
+    const nextIndex = sortedEvents.findIndex(
+      (event) =>
+        event.tournament_date &&
+        event.tournament_date >= today &&
+        !["completed", "cancelled", "canceled"].includes(
+          event.status.toLowerCase()
+        )
+    );
+
+    const startingIndex =
+      nextIndex === -1
+        ? Math.max(sortedEvents.length - 3, 0)
+        : Math.min(nextIndex, Math.max(sortedEvents.length - 3, 0));
+
+    setFirstEvent(startingIndex);
+  }, [events, today]);
+
   const year = month.getFullYear();
   const monthIndex = month.getMonth();
 
@@ -62,7 +134,7 @@ export default function Schedule() {
     year: "numeric",
   });
 
-  const monthEvents = events.filter((event) => {
+  const monthEvents = sortedEvents.filter((event) => {
     if (!event.tournament_date) return false;
 
     const date = new Date(`${event.tournament_date}T12:00:00`);
@@ -86,10 +158,9 @@ export default function Schedule() {
   const selectedEvents = monthEvents.filter((event) => {
     if (!event.tournament_date || selectedDay === null) return false;
 
-    return (
-      new Date(`${event.tournament_date}T12:00:00`).getDate() ===
-      selectedDay
-    );
+    const date = new Date(`${event.tournament_date}T12:00:00`);
+
+    return date.getDate() === selectedDay;
   });
 
   function formatDate(date: string | null) {
@@ -144,7 +215,10 @@ export default function Schedule() {
     setFirstEvent((current) =>
       Math.max(
         0,
-        Math.min(Math.max(monthEvents.length - 3, 0), current + direction)
+        Math.min(
+          Math.max(sortedEvents.length - 3, 0),
+          current + direction
+        )
       )
     );
   }
@@ -152,7 +226,6 @@ export default function Schedule() {
   function changeMonth(direction: number) {
     setMonth(new Date(year, monthIndex + direction, 1));
     setSelectedDay(null);
-    setFirstEvent(0);
   }
 
   function viewEvent(event: Tournament) {
@@ -160,18 +233,23 @@ export default function Schedule() {
 
     const date = new Date(`${event.tournament_date}T12:00:00`);
 
+    setMonth(new Date(date.getFullYear(), date.getMonth(), 1));
     setSelectedDay(date.getDate());
 
-    const index = monthEvents.findIndex((item) => item.id === event.id);
+    const index = sortedEvents.findIndex(
+      (item) => item.id === event.id
+    );
 
     if (index >= 0) {
       setFirstEvent(
         Math.min(
           Math.max(index - 1, 0),
-          Math.max(monthEvents.length - 3, 0)
+          Math.max(sortedEvents.length - 3, 0)
         )
       );
     }
+
+    setScrollToCalendar(true);
   }
 
   if (loading) {
@@ -201,20 +279,21 @@ export default function Schedule() {
         </div>
 
         <div className="schedule-count">
-          <strong>{monthEvents.length.toString().padStart(2, "0")}</strong>
-          <span>EVENTS THIS MONTH</span>
+          <strong>{upcomingEvents.length.toString().padStart(2, "0")}</strong>
+          <span>UPCOMING EVENTS</span>
         </div>
       </div>
 
-      {message && (
-        <p className="description">{message}</p>
-      )}
+      {message && <p className="description">{message}</p>}
 
       <div className="event-section">
         <div className="section-heading">
           <div>
             <p className="subtitle">THE COMPETITION</p>
             <h2>FEATURED EVENTS</h2>
+            <p className="description">
+              Upcoming tournaments appear first. Use the arrows to explore previous and future events.
+            </p>
           </div>
 
           <div className="carousel-controls">
@@ -228,7 +307,7 @@ export default function Schedule() {
 
             <button
               onClick={() => changeEvents(1)}
-              disabled={firstEvent >= monthEvents.length - 3}
+              disabled={firstEvent >= sortedEvents.length - 3}
               aria-label="Next events"
             >
               &#8594;
@@ -236,10 +315,10 @@ export default function Schedule() {
           </div>
         </div>
 
-        {monthEvents.length > 0 ? (
+        {sortedEvents.length > 0 ? (
           <>
             <div className="event-grid">
-              {monthEvents
+              {sortedEvents
                 .slice(firstEvent, firstEvent + 3)
                 .map((event) => (
                   <article
@@ -296,22 +375,40 @@ export default function Schedule() {
 
             <p className="carousel-position">
               SHOWING {firstEvent + 1}–
-              {Math.min(firstEvent + 3, monthEvents.length)} OF{" "}
-              {monthEvents.length} EVENTS
+              {Math.min(firstEvent + 3, sortedEvents.length)} OF{" "}
+              {sortedEvents.length} EVENTS
             </p>
           </>
         ) : (
           <p className="description no-event">
-            No tournaments scheduled for this month.
+            No tournaments have been added yet.
           </p>
         )}
       </div>
 
-      <div className="calendar-section">
+      <div
+        className="calendar-section"
+        id="tournament-calendar"
+        ref={calendarRef}
+        style={{
+          scrollMarginTop: "24px",
+          border: "1px solid rgba(255,255,255,0.16)",
+          borderRadius: "12px",
+          padding: "24px",
+          background: "rgba(20,20,20,0.65)",
+          marginTop: "45px",
+        }}
+      >
         <div className="section-heading">
           <div>
-            <p className="subtitle">EVENT TRACKER</p>
-            <h2>MONTHLY CALENDAR</h2>
+            <p className="subtitle">PLAN YOUR COMPETITION</p>
+            <h2 style={{ fontSize: "clamp(28px, 3vw, 40px)" }}>
+              TOURNAMENT CALENDAR
+            </h2>
+            <p className="description">
+              Select any date to see its tournaments, prize pools, and rules.
+              Today's date is highlighted in red.
+            </p>
           </div>
 
           <div className="carousel-controls">
@@ -351,8 +448,7 @@ export default function Schedule() {
               if (!event.tournament_date) return false;
 
               return (
-                new Date(`${event.tournament_date}T12:00:00`).getDate() ===
-                day
+                new Date(`${event.tournament_date}T12:00:00`).getDate() === day
               );
             });
 
@@ -362,6 +458,14 @@ export default function Schedule() {
                 (event) => getStatus(event.status) === "COMPLETED"
               );
 
+            const dateKey = [
+              year,
+              String(monthIndex + 1).padStart(2, "0"),
+              String(day).padStart(2, "0"),
+            ].join("-");
+
+            const isToday = dateKey === today;
+
             return (
               <button
                 key={day}
@@ -369,10 +473,34 @@ export default function Schedule() {
                   selectedDay === day ? "active-day" : ""
                 } ${dayEvents.length ? "has-event" : ""} ${
                   completed ? "completed-day" : ""
-                }`}
+                } ${isToday ? "today-day" : ""}`}
                 onClick={() => setSelectedDay(day)}
+                style={
+                  isToday
+                    ? {
+                        border: "2px solid #ed1c2e",
+                        background: "rgba(237,28,46,0.16)",
+                        boxShadow: "0 0 12px rgba(237,28,46,0.18)",
+                      }
+                    : undefined
+                }
               >
                 <span className="calendar-number">{day}</span>
+
+                {isToday && (
+                  <span
+                    style={{
+                      display: "block",
+                      color: "#ff5361",
+                      fontSize: "10px",
+                      fontWeight: 800,
+                      letterSpacing: "1px",
+                      marginTop: "4px",
+                    }}
+                  >
+                    TODAY
+                  </span>
+                )}
 
                 {dayEvents.length > 0 && (
                   <>

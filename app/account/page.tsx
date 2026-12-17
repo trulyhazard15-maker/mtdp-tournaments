@@ -38,6 +38,22 @@ const roleThemes: Record<string, {
     text: "#17364A",
     border: "#A8D9EE",
   },
+  Prestige: {
+    background: "linear-gradient(135deg, #170824, #351052, #10051B)",
+    card: "#21102F",
+    banner: "linear-gradient(120deg, #A832E8, #7D24C9, #4C168D)",
+    accent: "#B95BEE",
+    text: "#F5E8FF",
+    border: "#8E43B8",
+  },
+  Vanguard: {
+    background: "linear-gradient(135deg, #061F1A, #0B4033, #061A16)",
+    card: "#0B2B23",
+    banner: "linear-gradient(120deg, #00D69A, #00A878, #006E59)",
+    accent: "#00D69A",
+    text: "#E1FFF5",
+    border: "#168B70",
+  },
   Celestial: {
     background: "linear-gradient(135deg, #FCE8F4, #EBC5E5, #F8D8EE)",
     card: "#FFF5FB",
@@ -61,6 +77,14 @@ const roleThemes: Record<string, {
     accent: "#B52B3B",
     text: "#F0D8DB",
     border: "#64202A",
+  },
+  Aspirant: {
+    background: "linear-gradient(135deg, #252B35, #424D5D, #1B2029)",
+    card: "#303946",
+    banner: "linear-gradient(120deg, #D9DFE8, #9DA8B8, #626D7E)",
+    accent: "#B9C4D3",
+    text: "#F3F6FA",
+    border: "#8996A8",
   },
   Member: {
     background: "linear-gradient(135deg, #071333, #102B70, #080F24)",
@@ -205,7 +229,11 @@ export default function AccountPage() {
     window.location.href = "/login";
   }
 
-  const theme = roleThemes[profile?.role || "Member"] || roleThemes.Member;
+  const normalizedRole = (profile?.role || "Member").trim().toLowerCase();
+  const matchingRole = Object.keys(roleThemes).find(
+    (role) => role.toLowerCase() === normalizedRole
+  );
+  const theme = roleThemes[matchingRole || "Member"];
 
   const cardStyle: React.CSSProperties = {
     background: theme.card,
@@ -227,7 +255,7 @@ export default function AccountPage() {
 
   const buttonStyle: React.CSSProperties = {
     background: theme.accent,
-    color: profile?.role === "Pro" || profile?.role === "Celestial"
+    color: ["pro", "celestial"].includes(normalizedRole)
       ? "#14202A"
       : "#FFFFFF",
     border: "none",
@@ -354,7 +382,7 @@ export default function AccountPage() {
 
             <span style={{
               background: theme.accent,
-              color: profile.role === "Pro" || profile.role === "Celestial"
+              color: ["pro", "celestial"].includes(normalizedRole)
                 ? "#14202A"
                 : "#FFFFFF",
               padding: "7px 14px",

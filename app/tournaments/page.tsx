@@ -48,6 +48,10 @@ export default function TournamentRegistrationPage() {
   const [tournaments, setTournaments] = useState<Tournament[]>([]);
   const [submittedRegistrations, setSubmittedRegistrations] =
     useState<Registration[]>([]);
+  const [applicationTournamentFilter, setApplicationTournamentFilter] =
+    useState("all");
+  const [applicationStatusFilter, setApplicationStatusFilter] =
+    useState("all");
 
   const [players, setPlayers] = useState<Player[]>([]);
   const [members, setMembers] = useState<TeamMember[]>([]);
@@ -430,6 +434,19 @@ export default function TournamentRegistrationPage() {
     team: getTeamMembers(registration),
   }));
 
+  const filteredApplications = myApplications.filter(
+    ({ registration }) => {
+      const matchesTournament =
+        applicationTournamentFilter === "all" ||
+        registration.tournament_id === applicationTournamentFilter;
+      const matchesStatus =
+        applicationStatusFilter === "all" ||
+        registration.status.toLowerCase() === applicationStatusFilter;
+
+      return matchesTournament && matchesStatus;
+    }
+  );
+
   if (loading) {
     return (
       <main style={styles.page}>
@@ -470,9 +487,61 @@ export default function TournamentRegistrationPage() {
                 <p>You have not submitted any applications yet.</p>
               </div>
             ) : (
-              <div style={styles.tournamentList}>
-                {myApplications.map(
-                  ({ registration, tournament, team }) => (
+              <>
+                <div style={styles.applicationFilters}>
+                  <label style={styles.applicationFilterLabel}>
+                    Tournament
+                    <select
+                      style={styles.applicationFilterSelect}
+                      value={applicationTournamentFilter}
+                      onChange={(e) =>
+                        setApplicationTournamentFilter(e.target.value)
+                      }
+                    >
+                      <option value="all">All tournaments</option>
+                      {Array.from(
+                        new Map(
+                          myApplications
+                            .filter(({ tournament }) => Boolean(tournament))
+                            .map(({ registration, tournament }) => [
+                              registration.tournament_id,
+                              tournament!.name,
+                            ] as const)
+                        ).entries()
+                      ).map(([tournamentId, tournamentName]) => (
+                        <option key={tournamentId} value={tournamentId}>
+                          {tournamentName}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+
+                  <label style={styles.applicationFilterLabel}>
+                    Status
+                    <select
+                      style={styles.applicationFilterSelect}
+                      value={applicationStatusFilter}
+                      onChange={(e) =>
+                        setApplicationStatusFilter(e.target.value)
+                      }
+                    >
+                      <option value="all">All statuses</option>
+                      <option value="pending">Pending</option>
+                      <option value="accepted">Accepted</option>
+                      <option value="rejected">Rejected</option>
+                      <option value="withdrawn">Withdrawn</option>
+                    </select>
+                  </label>
+                </div>
+
+                {filteredApplications.length === 0 ? (
+                  <div style={styles.empty}>
+                    <p>No applications match these filters.</p>
+                  </div>
+                ) : (
+                  <div style={styles.tournamentList}>
+                    {filteredApplications.map(
+                      ({ registration, tournament, team }) => (
                     <article
                       key={registration.id}
                       style={styles.card}
@@ -603,8 +672,10 @@ export default function TournamentRegistrationPage() {
                       )}
                     </article>
                   )
+                    )}
+                  </div>
                 )}
-              </div>
+              </>
             )}
           </section>
 
@@ -831,6 +902,33 @@ const styles: Record<string, React.CSSProperties> = {
 
   applicationsSection: {
     marginBottom: "40px",
+  },
+
+  applicationFilters: {
+    display: "flex",
+    flexWrap: "wrap",
+    gap: "14px",
+    marginBottom: "20px",
+  },
+
+  applicationFilterLabel: {
+    display: "flex",
+    flexDirection: "column",
+    gap: "7px",
+    color: "#aaa",
+    fontSize: "12px",
+    fontWeight: "bold",
+    minWidth: "190px",
+  },
+
+  applicationFilterSelect: {
+    background: "#1c1c1c",
+    border: "1px solid #383838",
+    borderRadius: "6px",
+    padding: "11px 12px",
+    color: "#fff",
+    minWidth: "190px",
+    cursor: "pointer",
   },
 
   tournamentList: {
